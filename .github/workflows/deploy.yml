@@ -24,13 +24,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config
       - uses: mymindstorm/setup-emsdk@v14
         with:
-          version: latest
+          version: 4.0.12
           actions-cache-folder: emsdk-cache
       - name: Emscripten's cache
         uses: actions/cache@v4
         with:
           path: build/emcache
-          key: emcache-${{ runner.os }}-${{ hashFiles('native/CMakeLists.txt') }}
+          key: emcache-4.0.12-${{ runner.os }}-${{ hashFiles('native/CMakeLists.txt') }}
       - name: Build
         run: |
           chmod +x scripts/*.sh native/mips-shim/*
