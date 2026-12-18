@@ -1,7 +1,7 @@
 // Hosts fpvreceiver.wasm (native/fpv_web.cpp). Its main thread serves libusb's proxied WebUSB calls and the stream's
 // bulk-IN reads; it never blocks. (From fpvDROID's web/site/worker.js, GPL-2.0.)
 // Page -> worker: {t:'cmd', text}, {t:'ack'} (a frame was painted).
-// Worker -> page: {t:'ready'}, {t:'fatal', msg}, {t:'ev', json}, {t:'frame', buf, w, h, ts}, {t:'audio', buf, ts},
+// Worker -> page: {t:'ready'}, {t:'fatal', msg}, {t:'ev', json}, {t:'frame', buf, w, h, y0, y1, fin, ts} (lines y0..y1; fin: the picture is whole), {t:'audio', buf, ts},
 // {t:'log', text}.
 import createFpvReceiver from './fpvreceiver.js';
 import { wsdrBulkIn } from './wsdr_bulkin.js';
@@ -24,7 +24,8 @@ try {
     // the stream's bulk-IN reader (wifi-sdr's web/site/wsdr_bulkin.js, copied beside this file by scripts/build.sh)
     ...wsdrBulkIn(() => m, log),
     onEvent: (json) => self.postMessage({ t: 'ev', json }),
-    onFrame: (u8, w, h, ts) => self.postMessage({ t: 'frame', buf: u8.buffer, w, h, ts }, [u8.buffer]),
+    onFrame: (u8, w, h, y0, y1, fin, ts) =>
+      self.postMessage({ t: 'frame', buf: u8.buffer, w, h, y0, y1, fin, ts }, [u8.buffer]),
     onAudio: (f32, ts) => self.postMessage({ t: 'audio', buf: f32.buffer, ts }, [f32.buffer]),
     print: log,
     printErr: log,

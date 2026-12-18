@@ -175,15 +175,19 @@ export class Media {
     }
     const bitrate = Math.round(W * H * 60 * (this.quality === 'high' ? 0.3 : 0.15));
     const base = { width: W, height: H, bitrate, framerate: 60, latencyMode: 'realtime', avc: { format: 'avc' } };
+    // The software encoder first: it makes a key frame whenever asked (once a second here), which the clips are cut
+    // at. Some hardware encoders don't, and a clip could then only start where the picture did.
     let config = null;
-    for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42e01f']) {
-      try {
-        const c = { ...base, codec };
-        if ((await VideoEncoder.isConfigSupported(c)).supported) {
-          config = c;
-          break;
-        }
-      } catch {}
+    search: for (const hw of ['prefer-software', 'no-preference']) {
+      for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42e01f']) {
+        try {
+          const c = { ...base, codec, hardwareAcceleration: hw };
+          if ((await VideoEncoder.isConfigSupported(c)).supported) {
+            config = c;
+            break search;
+          }
+        } catch {}
+      }
     }
     if (!config) return this.onToast('This browser cannot encode H.264 video: no clips or DVR');
     const enc = new VideoEncoder({
@@ -336,14 +340,19 @@ export class Media {
     if (!this.clipsEnabled) return 'Clips are off';
     const ring = this.ring.slice(), aring = this.aring.slice();
     if (!ring.length || !this.videoConfig) return 'No picture to save yet';
-    const now = Date.now() * 1000;
-    const from = now - this.clipSeconds * 1e6;
     const last = ring[ring.length - 1];
-    if (last.ts < from) return `No picture in the last ${this.clipSeconds} s`;
+    const end = last.ts + last.dur;
+    if (end < Date.now() * 1000 - this.clipSeconds * 1e6) return `No picture in the last ${this.clipSeconds} s`;
+    // the clip ends with the newest picture and starts at the key frame nearest clipSeconds before it
+    const from = end - this.clipSeconds * 1e6;
     let start = -1;
-    for (let i = 0; i < ring.length; i++) if (ring[i].type === 'key' && (ring[i].ts <= from || start < 0)) start = i;
+    for (let i = 0; i < ring.length; i++) {
+      if (ring[i].type !== 'key') continue;
+      if (start < 0 || Math.abs(ring[i].ts - from) < Math.abs(ring[start].ts - from)) start = i;
+    }
+    if (start < 0) return 'No picture to save yet';
     const clip = ring.slice(start);
-    const t0 = clip[0].ts, t1 = last.ts + last.dur;
+    const t0 = clip[0].ts, t1 = end;
     const sound = this.withAudio && this.audioCodec && this.audioConfig
       ? aring.filter((a) => a.ts >= t0 && a.ts <= t1) : [];
     const target = new ArrayBufferTarget();

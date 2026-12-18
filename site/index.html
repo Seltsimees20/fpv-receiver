@@ -128,6 +128,14 @@
         <h3>Picture</h3>
         <label class="check"><input type="checkbox" id="comb"> Comb filter (sharper, no colour fringes)</label>
         <label class="check"><input type="checkbox" id="smooth"> Smooth lines (no stair steps or shimmer)</label>
+        <label class="check"><input type="checkbox" id="lowlat"> Low latency (the picture is drawn in strips as it comes in)</label>
+      </div>
+      <div class="group">
+        <h3>Latency test</h3>
+        <p class="dim small">Point the FPV camera at this screen: the page flashes a square white and black and times how
+          long each flash takes to come back in the received picture (glass to glass). <kbd>L</kbd> starts it,
+          <kbd>Esc</kbd> stops it.</p>
+        <div class="row"><button id="lat-start">Start the latency test</button></div>
       </div>
       <div class="group">
         <h3>Signal</h3>
@@ -162,6 +170,7 @@
       <button id="t-rec" title="Record (R)">● Record</button>
       <button id="t-clip" title="Save a clip (Space)">⧉ Clip</button>
       <button id="t-scan" title="Scan">Scan</button>
+      <button id="t-lat" title="Latency test (L)">⏱</button>
       <button id="t-fs" title="Full screen (F)">⛶</button>
     </div>
     <div id="debug" hidden></div>

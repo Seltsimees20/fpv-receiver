@@ -4,6 +4,7 @@
 import { BUILD, SOURCE } from './build.js';
 import { BANDS, channels, byName, nearest, SPECTRUM } from './channels.js';
 import { Media } from './media.js';
+import { LatencyTest } from './latency.js';
 
 const $ = (id) => document.getElementById(id);
 const DEBUG = new URLSearchParams(location.search).has('debug');
@@ -30,7 +31,7 @@ const store = {
 const S = {
   channel: store.get('channel', 'R4'), band: store.get('band', 'R'), marks: store.get('marks', 'R'),
   aspect: store.get('aspect', '4:3'), info: store.get('info', true),
-  comb: store.get('comb', true), smooth: store.get('smooth', true),
+  comb: store.get('comb', true), smooth: store.get('smooth', true), lowLat: store.get('lowLat', true),
   diversity: store.get('diversity', 1), gainAuto: store.get('gainAuto', true), gain: store.get('gain', 30),
   sndOn: store.get('sndOn', true), sndPlay: store.get('sndPlay', true), sndVol: store.get('sndVol', 0.8),
   sndSc: store.get('sndSc', 0), sndRec: store.get('sndRec', true),
@@ -121,32 +122,44 @@ function applySound() {
 const stage = $('stage');
 const canvas = $('video');
 const vctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
-let pendingFrame = null;
+// The picture comes in strips (low latency) or whole: each message is the lines y0..y1 that changed. They are painted
+// as they come (the canvas is desynchronized: no wait for the next display refresh), and a whole picture (fin) goes
+// to the DVR and the clips.
+let pic = null, picImage = null, latencies = [];
 function onFrame(m) {
-  if (!pendingFrame) requestAnimationFrame(paint);
-  pendingFrame = m;
-}
-function paint() {
-  const m = pendingFrame;
-  pendingFrame = null;
   try {
-    if (canvas.width !== m.w || canvas.height !== m.h) {
+    if (!pic || canvas.width !== m.w || canvas.height !== m.h) {
       canvas.width = m.w;
       canvas.height = m.h;
+      pic = new Uint8ClampedArray(m.w * m.h * 4);
+      picImage = new ImageData(pic, m.w, m.h);
       layout();
     }
-    const px = new Uint8ClampedArray(m.buf);
-    vctx.putImageData(new ImageData(px, m.w, m.h), 0, 0);
-    media.frame(px, m.w, m.h, m.ts);
-    lastFrameAt = performance.now();
-    if (!hasPicture) {
-      hasPicture = true;
-      renderIdle();
-      renderInfo();
-    }
+    pic.set(new Uint8Array(m.buf), m.y0 * m.w * 4);
+    vctx.putImageData(picImage, 0, 0, 0, m.y0, m.w, m.y1 - m.y0);
   } finally {
     worker.postMessage({ t: 'ack' });
   }
+  latencies.push(Date.now() - m.ts);
+  if (latencies.length > 240) latencies.shift();
+  lastFrameAt = performance.now();
+  latTest?.onPicture(pic, m.w, m.h);
+  if (m.fin) media.frame(pic, m.w, m.h, m.ts);
+  if (!hasPicture) {
+    hasPicture = true;
+    renderIdle();
+    renderInfo();
+  }
+}
+let latTest = null;
+function startLatencyTest() {
+  latTest ??= new LatencyTest({ preview: canvas, receiverPart: paintLatency });
+  latTest.start();
+}
+function paintLatency() {
+  if (!latencies.length) return null;
+  const a = latencies.slice().sort((x, y) => x - y);
+  return a[a.length >> 1];
 }
 setInterval(() => {
   if (hasPicture && performance.now() - lastFrameAt > 700) {
@@ -660,9 +673,11 @@ bindSeg('aspect', 'aspect', () => {
   layout();
 });
 bindCheck('info-on', 'info', renderInfo);
-const applyPicture = () => link === 'open' && cmd(`picture ${S.comb ? 1 : 0} ${S.smooth ? 1 : 0}`);
+const pictureCmd = () => `picture ${S.comb ? 1 : 0} ${S.smooth ? 1 : 0} ${S.lowLat ? 1 : 0}`;
+const applyPicture = () => link === 'open' && cmd(pictureCmd());
 bindCheck('comb', 'comb', applyPicture);
 bindCheck('smooth', 'smooth', applyPicture);
+bindCheck('lowlat', 'lowLat', applyPicture);
 $('diversity').value = String(S.diversity);
 $('diversity').onchange = (e) => {
   S.diversity = +e.target.value;
@@ -767,7 +782,7 @@ async function connect(fromClick) {
     }
     setLink('open', 'Connected.');
     $('link-detail').textContent = op.text;
-    await cmd(`picture ${S.comb ? 1 : 0} ${S.smooth ? 1 : 0}`);
+    await cmd(pictureCmd());
     await cmd(`diversity ${S.diversity}`);
     await cmd(`gain ${S.gainAuto ? -1 : S.gain}`);
     await cmd(`audio ${S.sndOn ? 1 : 0} ${S.sndSc} 25`);
@@ -798,6 +813,8 @@ navigator.usb?.addEventListener('disconnect', (e) => {
 // ---- keys, full screen, the side panel ----
 const toggleFullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen());
 $('t-fs').onclick = toggleFullscreen;
+$('t-lat').onclick = startLatencyTest;
+$('lat-start').onclick = startLatencyTest;
 stage.addEventListener('dblclick', (e) => e.target === canvas && toggleFullscreen());
 $('t-side').onclick = () => {
   $('app').classList.toggle('noside');
@@ -810,6 +827,7 @@ document.addEventListener('keydown', (e) => {
     if (!e.repeat) saveClip();
   } else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
   else if (e.key === 'r' || e.key === 'R') toggleRecording();
+  else if (e.key === 'l' || e.key === 'L') startLatencyTest();
   else if (e.key === 'ArrowRight' && link === 'open') step(1);
   else if (e.key === 'ArrowLeft' && link === 'open') step(-1);
 });
@@ -849,7 +867,7 @@ function renderDebug(e) {
   $('debug').textContent =
     `build ${BUILD}  isolated ${crossOriginIsolated}\nopen ${s.open} usb3 ${s.usb3} chip ${s.chip} rx ${s.rx_state} ${s.rx_error}\n` +
     `mode ${s.mode} fs ${(s.fs / 1e6).toFixed(0)} MS/s banks ${s.banks} dropped ${s.dropped} decode_dropped ${s.decode_dropped} restarts ${s.restarts}\n` +
-    `video lock ${(100 * (v.lock || 0)).toFixed(1)} % ${v.std} ${(v.fps || 0).toFixed(0)} fps  frames sent ${s.sent} skipped ${s.skipped}\n` +
+    `video lock ${(100 * (v.lock || 0)).toFixed(1)} % ${v.std} ${(v.fps || 0).toFixed(0)} fps  frames sent ${s.sent} skipped ${s.skipped}  decode→paint ${paintLatency() ?? '-'} ms\n` +
     `audio ${JSON.stringify(e.audio)}\n\n${logLines.slice(-40).reverse().join('\n')}`;
 }
 if (DEBUG) $('debug').hidden = false;

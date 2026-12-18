@@ -14,17 +14,18 @@
 //   scan [MHZ]                 scan, then watch MHZ if found (or anyway), else the strongest
 //   watch MHZ                  analog (HDZero needs 40 MS/s, which WebUSB cannot carry)
 //   sweep LO HI                the spectrum over LO..HI MHz, pass after pass ("spectrum" events)
-//   picture COMB SMOOTH        0/1 each
+//   picture COMB SMOOTH STRIPS 0/1 each; STRIPS: low latency (the picture in strips as it is drawn)
 //   diversity N                0 antenna A, 1 combine, 2 the better
 //   gain DB                    < 0: automatic
 //   audio ON SC_MHZ REF_KHZ    the sound: 0/1, subcarrier (0: Auto), full-scale deviation
 //   test RATE_SEL SECS         stream test (?debug)
 // Events: {"ev":"reply",...}, {"ev":"status",...} (2 Hz, with "audio" and, while sweeping, "spectrum").
-// Pictures: Module.onFrame(rgba, w, h, ts); sound: Module.onAudio(float32 48 kHz mono, ts).
+// Pictures: Module.onFrame(rgba lines y0..y1, w, h, y0, y1, finished, ts); sound: Module.onAudio(float32 48 kHz mono, ts).
 #include <emscripten.h>
 #include <emscripten/threading.h>
 #include <libusb.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -80,29 +81,52 @@ void reply(const std::string &cmd, bool ok, const std::string &text) {
           jstr(text) + "}");
 }
 
-// Decoder thread. One frame in flight to the page (it acks after painting); the rest are skipped.
+// Decoder thread. Low latency (on by default, "picture ... STRIPS"): the decoder hands over each field in strips of
+// ~2 ms of lines as they are drawn, and they go to the page at once, so the top of the picture is on screen about a
+// field sooner than with whole pictures. The lines are kept here (g_pic) and what changed goes to the page: one
+// message in flight (the page acks after painting); what comes meanwhile is gathered and goes with the next one.
+std::atomic<bool> g_strips{true};
+std::vector<uint8_t> g_pic;  // the picture as the page should have it (decode thread)
+int g_pw = 0, g_ph = 0, g_dlo = 0, g_dhi = 0;
+bool g_dfin = false;
 void on_frame(const kp::Frame &f) {
-  if (!f.finished()) return;
+  if (f.width != g_pw || f.height != g_ph) {
+    g_pw = f.width;
+    g_ph = f.height;
+    g_pic.assign(static_cast<size_t>(g_pw) * g_ph * 4, 0);
+    g_dlo = 0;
+    g_dhi = 0;
+  }
+  // the lines new with this frame (with whole pictures: all of them)
+  int lo = std::clamp(f.y0, 0, g_ph), hi = std::clamp(f.y1, 0, g_ph);
+  if (!g_strips.load(std::memory_order_relaxed) || hi <= lo) {
+    lo = 0;
+    hi = g_ph;
+  }
+  f.copy_rows(g_pic.data(), lo, hi);
+  if (g_dhi <= g_dlo) {
+    g_dlo = lo;
+    g_dhi = hi;
+  } else {
+    g_dlo = std::min(g_dlo, lo);
+    g_dhi = std::max(g_dhi, hi);
+  }
+  g_dfin = g_dfin || f.finished();
   if (g_frame_busy.exchange(true)) {
     g_skipped++;
     return;
   }
-  const size_t px = static_cast<size_t>(f.width) * f.height;
-  auto *p = static_cast<uint32_t *>(std::malloc(px * 4));
-  std::vector<uint8_t> tmp;
-  const uint32_t *s;
-  if (f.rest) {  // (lines from y1 down still in the picture before: put them together)
-    tmp.resize(px * 4);
-    f.copy_rows(tmp.data(), 0, f.height);
-    s = reinterpret_cast<const uint32_t *>(tmp.data());
-  } else {
-    s = reinterpret_cast<const uint32_t *>(f.data);
-  }
-  for (size_t i = 0; i < px; i++) p[i] = s[i] | 0xff000000u;  // RGBX -> opaque RGBA
+  const size_t stride = static_cast<size_t>(g_pw) * 4, n = (g_dhi - g_dlo) * stride;
+  auto *p = static_cast<uint32_t *>(std::malloc(n));
+  const auto *s = reinterpret_cast<const uint32_t *>(g_pic.data() + g_dlo * stride);
+  for (size_t i = 0; i < n / 4; i++) p[i] = s[i] | 0xff000000u;  // RGBX -> opaque RGBA
   g_sent++;
   // Date.now(): the same clock on every thread and on the page (performance.now() is per thread)
-  MAIN_THREAD_ASYNC_EM_ASM({ Module.onFrame(HEAPU8.slice($0, $0 + $1 * $2 * 4), $1, $2, $3); _free($0); }, p,
-                           f.width, f.height, emscripten_date_now());
+  MAIN_THREAD_ASYNC_EM_ASM({ Module.onFrame(HEAPU8.slice($0, $0 + $1 * ($4 - $3) * 4), $1, $2, $3, $4, $5, $6);
+                             _free($0); },
+                           p, g_pw, g_ph, g_dlo, g_dhi, g_dfin ? 1 : 0, emscripten_date_now());
+  g_dlo = g_dhi = 0;
+  g_dfin = false;
 }
 
 // The audio thread: what the tap gathered, through the subcarrier decoder, to the page in pieces of about 20 ms.
@@ -205,12 +229,13 @@ void run(const std::string &line) {
       g_radio->sweep(lo * 1e6, hi * 1e6);
       reply(op, true, "sweeping");
     } else if (op == "picture") {
-      int comb = 1, smooth = 1;
-      in >> comb >> smooth;
+      int comb = 1, smooth = 1, strips = 1;
+      in >> comb >> smooth >> strips;
       kp::PictureOpts p;
       p.comb = comb != 0;
       p.smooth_lines = smooth != 0;
-      p.strips = false;
+      p.strips = strips != 0;
+      g_strips = p.strips;
       g_radio->set_picture(p);
       reply(op, true, "ok");
     } else if (op == "diversity") {
@@ -255,7 +280,7 @@ EMSCRIPTEN_KEEPALIVE void kp_init() {
   kp::PictureOpts p;
   p.comb = true;
   p.smooth_lines = true;
-  p.strips = false;  // whole pictures: the page paints once a display refresh
+  p.strips = true;  // low latency: the picture in strips (on_frame)
   g_radio->set_picture(p);
   g_radio->set_demod_tap([](const float *mhz, size_t n, double fs, bool) {
     if (!g_audio_on.load(std::memory_order_relaxed)) return;
