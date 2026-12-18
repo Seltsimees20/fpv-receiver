@@ -706,6 +706,7 @@ $('source-link').href = SOURCE;
 // ---- connecting ----
 function setLink(state, text) {
   link = state;
+  if (state === 'closed' && updateReady) applyUpdate();
   $('link-text').textContent = text;
   $('connect').hidden = state === 'open';
   $('connect').disabled = state === 'opening';
@@ -871,6 +872,53 @@ function renderDebug(e) {
     `audio ${JSON.stringify(e.audio)}\n\n${logLines.slice(-40).reverse().join('\n')}`;
 }
 if (DEBUG) $('debug').hidden = false;
+
+// ---- the app: install, offline, updates (sw.js) ----
+let installPrompt = null, updateReady = null, reloading = false;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('install').hidden = false;
+});
+$('install').onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => {});
+  installPrompt = null;
+  $('install').hidden = true;
+};
+window.addEventListener('appinstalled', () => {
+  $('install').hidden = true;
+  toast('Installed: open FPV Receiver from your apps');
+});
+// a new build, fetched whole in the background: used straight away while no adapter is open, else after it closes
+function applyUpdate() {
+  if (!updateReady) return;
+  reloading = true;
+  updateReady.postMessage('skip-waiting');
+}
+async function watchApp() {
+  if (!navigator.serviceWorker) return;
+  const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+  if (!reg) return;
+  const offer = (w) => {
+    if (!navigator.serviceWorker.controller) return;  // (the first install: nothing to replace)
+    updateReady = w;
+    if (link === 'closed') applyUpdate();
+    else toast('A new version is ready: it starts when you disconnect');
+  };
+  if (reg.waiting) offer(reg.waiting);
+  reg.addEventListener('updatefound', () => {
+    const w = reg.installing;
+    w?.addEventListener('statechange', () => w.state === 'installed' && offer(w));
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => reloading && location.reload());
+  const ready = () => ($('offline').textContent = navigator.serviceWorker.controller ? '✓ Works without the internet' : '');
+  ready();
+  navigator.serviceWorker.addEventListener('controllerchange', ready);
+  setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+}
+watchApp();
 
 // ---- start ----
 renderReceive();

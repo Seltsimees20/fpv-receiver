@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the site into dist/: libusb (Emscripten/WebUSB backend) -> fpvreceiver.{js,wasm} -> site/ + those.
-# Needs Emscripten (emcc, emcmake: 4.0 or newer for JSPI), CMake, Ninja, git, pkg-config.
+# Needs Emscripten 4.0.12 (emcc, emcmake; libusb's WebUSB backend does not build with newer libc++), CMake, Ninja, git, pkg-config.
 #   macOS: brew install emscripten cmake ninja pkg-config      Linux / CI: emsdk (see .github/workflows/deploy.yml)
 # Serve it locally with: node scripts/serve.mjs   (http://localhost:8080)
 set -euo pipefail
@@ -40,4 +40,15 @@ cat >"$ROOT/dist/build.js" <<JS
 export const BUILD = '$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)';
 export const SOURCE = '${SRC:-https://github.com/Auburn/fpvDROID}';
 JS
+# the service worker: this build's version and every file to keep for use without the internet (the page as ./)
+rm -f "$ROOT/dist/coi-serviceworker.js" "$ROOT/dist/coi-serviceworker.LICENSE"
+FILES=$(cd "$ROOT/dist" && find . -type f ! -name _headers ! -name sw.js ! -name index.html ! -name '*.LICENSE' \
+  | sed 's#^\./##' | sort | awk 'BEGIN{printf "[\"./\""} {printf ", \"%s\"", $0} END{printf "]"}')
+VERSION="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)-$(date +%s)"
+python3 - "$ROOT/dist/sw.js" "$VERSION" "$FILES" <<'PY'
+import sys
+p, v, f = sys.argv[1:]
+s = open(p).read().replace("'__VERSION__'", repr(v)).replace('__FILES__', f)
+open(p, 'w').write(s)
+PY
 ls -la "$ROOT/dist"

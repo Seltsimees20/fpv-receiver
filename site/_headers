@@ -5,3 +5,7 @@
   X-Content-Type-Options: nosniff
 /*.wasm
   Content-Type: application/wasm
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Content-Type: application/manifest+json

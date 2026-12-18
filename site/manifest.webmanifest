@@ -1,0 +1,15 @@
+{
+  "name": "FPV Receiver",
+  "short_name": "FPV Receiver",
+  "description": "Analog FPV video, sound, DVR and clips from an RTL8812BU USB Wi-Fi adapter.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d0f14",
+  "theme_color": "#0d0f14",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

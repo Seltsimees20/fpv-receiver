@@ -1,5 +1,5 @@
 // The built site (dist/) on http://localhost:8080, with the cross-origin isolation headers the WebAssembly threads
-// need (Cloudflare Pages sends them from dist/_headers; on GitHub Pages coi-serviceworker.js adds them). localhost
+// need (Cloudflare Pages sends them from dist/_headers; on GitHub Pages sw.js adds them). localhost
 // counts as a secure context, which WebUSB requires.
 //   node scripts/serve.mjs [port] [directory]
 import { createServer } from 'node:http';

@@ -6,9 +6,22 @@
 <title>FPV Receiver</title>
 <meta name="description" content="Analog FPV video, sound, DVR and clips in the browser, from an RTL8812BU USB Wi-Fi adapter over WebUSB.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<!-- On a host that cannot send COOP/COEP (GitHub Pages) this adds them (the first visit reloads once). Cloudflare
-     Pages sends them itself (_headers). Must load first. -->
-<script src="coi-serviceworker.js"></script>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0d0f14">
+<link rel="apple-touch-icon" href="icon-192.png">
+<!-- The service worker (sw.js): the page without the internet once it has been opened, and the cross-origin isolation
+     the WebAssembly threads need on a host that cannot send it (GitHub Pages: the first visit reloads once; Cloudflare
+     Pages sends it itself, _headers). Must come first. -->
+<script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then(() => {
+    if (!window.crossOriginIsolated && !sessionStorage.getItem('fpv-coi')) {
+      sessionStorage.setItem('fpv-coi', '1');
+      navigator.serviceWorker.ready.then(() => location.reload());
+    }
+  }).catch(() => {});
+}
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -145,6 +158,12 @@
         </div>
         <label class="check"><input type="checkbox" id="gain-auto"> Automatic gain</label>
         <div class="row" id="gain-row"><input type="range" id="gain" min="0" max="45" step="1"><span id="gain-text"></span></div>
+      </div>
+      <div class="group">
+        <h3>App</h3>
+        <p class="dim small" id="app-note">Install it as an app (Chrome or Edge: the install icon at the right of the
+          address bar, or the button below). Once it has been opened it also works without the internet.</p>
+        <div class="row"><button id="install" hidden>Install as an app</button><span id="offline" class="dim small"></span></div>
       </div>
       <div class="group">
         <h3>Setting up the adapter</h3>

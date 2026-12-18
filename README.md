@@ -20,6 +20,9 @@ FPV Receiver Mac app.
   **Record automatically** (off by default) starts when a picture comes in and stops 3 s after it is gone. Files go to a
   folder you choose (remembered), else to your downloads.
 - **Clips**: **Space** saves the last N seconds (1–300, typed in or with the slider; 30 by default) as an MP4.
+- **Install as an app** (Chrome/Edge: the install icon in the address bar, or Settings → App). Once opened it works
+  without the internet; a new version is fetched in the background and starts when no adapter is open.
+- **Latency test**: point the FPV camera at the screen; the page flashes a square and times it coming back (**L**).
 - Picture and signal settings: comb filter, smooth lines, two-antenna diversity, gain. Aspect 4:3 / 16:9 / stretch,
   full screen (**F** or double-click). Keys: **Space** clip, **R** record, **←/→** previous and next channel.
 
@@ -39,7 +42,7 @@ FPV Receiver Mac app.
 ## Hosting it (GitHub + Cloudflare Pages)
 
 The page needs **HTTPS** (WebUSB) and **cross-origin isolation** headers (its WebAssembly threads). Cloudflare Pages
-sends those from `site/_headers`; on GitHub Pages `coi-serviceworker.js` adds them (the first visit reloads once).
+sends those from `site/_headers`; on GitHub Pages the page's service worker (`sw.js`) adds them (the first visit reloads once).
 GitHub Actions builds the site and publishes it.
 
 1. **Put this folder in a GitHub repository:**
@@ -67,7 +70,9 @@ The page links to its source (Settings, at the bottom), as the GPL asks.
 ## Building it yourself
 
 ```sh
-brew install emscripten cmake ninja pkg-config     # macOS (Linux: emsdk, as in .github/workflows/deploy.yml)
+brew install cmake ninja pkg-config
+git clone https://github.com/emscripten-core/emsdk && emsdk/emsdk install 4.0.12 && emsdk/emsdk activate 4.0.12
+source emsdk/emsdk_env.sh                          # Emscripten 4.0.12: libusb's WebUSB backend does not build with newer
 ./scripts/build.sh                                 # fetches fpvDROID, builds into dist/
 node scripts/serve.mjs                             # http://localhost:8080 (with the isolation headers)
 ```
@@ -96,12 +101,13 @@ native/fpv_web.cpp        the module's commands: open, watch, scan, sweep, setti
 native/audio_sc.*         the VTX's audio subcarrier: mixer, filters, FM discriminator, squelch
 native/CMakeLists.txt     fpvDROID's dsp + radio + wifi-sdr + devourer + this, for Emscripten
 site/                     the page: app.js (UI), media.js (DVR + clips: WebCodecs + mp4-muxer), audio-worklet.js,
-                          worker.js (hosts the module), channels.js, _headers (Cloudflare), coi-serviceworker.js
+                          worker.js (hosts the module), channels.js, latency.js (latency test), sw.js (offline + isolation),
+                          manifest.webmanifest (install as an app), _headers (Cloudflare)
 scripts/                  bootstrap, build, serve
 .github/workflows/        build + deploy
 ```
 
 ## License
 
-GPL-2.0, like fpvDROID and wifi-sdr (see LICENSE). Included under their own licenses (MIT): mp4-muxer
-(`site/vendor`), coi-serviceworker.
+GPL-2.0, like fpvDROID and wifi-sdr (see LICENSE). Included under its own license (MIT): mp4-muxer
+(`site/vendor`).
