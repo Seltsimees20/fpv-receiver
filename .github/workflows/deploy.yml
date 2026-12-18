@@ -1,0 +1,80 @@
+# Build the site (Emscripten) on every push to main, then publish it to Cloudflare Pages and/or GitHub Pages.
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+          actions-cache-folder: emsdk-cache
+      - name: Emscripten's cache
+        uses: actions/cache@v4
+        with:
+          path: build/emcache
+          key: emcache-${{ runner.os }}-${{ hashFiles('native/CMakeLists.txt') }}
+      - name: Build
+        run: |
+          chmod +x scripts/*.sh native/mips-shim/*
+          bash scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist
+      - name: For GitHub Pages
+        if: ${{ vars.GITHUB_PAGES == 'true' }}
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  cloudflare:
+    needs: build
+    if: ${{ vars.CLOUDFLARE_PROJECT != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist
+      - name: The Pages project (made the first time; already there after that)
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages project create ${{ vars.CLOUDFLARE_PROJECT }} --production-branch=main
+      - name: Deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=${{ vars.CLOUDFLARE_PROJECT }} --branch=main --commit-dirty=true
+
+  github-pages:
+    needs: build
+    if: ${{ vars.GITHUB_PAGES == 'true' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
