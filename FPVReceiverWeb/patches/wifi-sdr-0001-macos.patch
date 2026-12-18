@@ -1,0 +1,21 @@
+diff --git a/src/recording.cpp b/src/recording.cpp
+index f4fb53a..80d5413 100644
+--- a/src/recording.cpp
++++ b/src/recording.cpp
+@@ -192,6 +192,8 @@ bool RecFile::put(Out &o, const void *data, size_t n) {
+   // Flush behind: start writeback of each finished 16 MiB block and wait for the one kFlushLag blocks
+   // before it, so dirty pages stay bounded (no huge fsync at the end) while short stalls are absorbed. A
+   // writeback error is reported to these calls (and then not again to fsync): a write failure.
++  // (Linux only: sync_file_range and posix_fadvise. Elsewhere, e.g. macOS, the OS writes back on its own.)
++#if defined(__linux__)
+   for (; o.flushed < o.bytes / kFlushBlock; o.flushed++) {
+     int rc = ::sync_file_range(o.fd, static_cast<off_t>(o.flushed * kFlushBlock), kFlushBlock, SYNC_FILE_RANGE_WRITE);
+     if (rc == 0 && o.flushed >= kFlushLag) {
+@@ -206,6 +208,7 @@ bool RecFile::put(Out &o, const void *data, size_t n) {
+       return false;
+     }
+   }
++#endif
+   return true;
+ }
+ 

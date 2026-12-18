@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FPV Receiver</title>
+<meta name="description" content="Analog FPV video, sound, DVR and clips in the browser, from an RTL8812BU USB Wi-Fi adapter over WebUSB.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<!-- On a host that cannot send COOP/COEP (GitHub Pages) this adds them (the first visit reloads once). Cloudflare
+     Pages sends them itself (_headers). Must load first. -->
+<script src="coi-serviceworker.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <header class="brand"><img src="icon.svg" alt=""><span>FPV Receiver</span></header>
+    <nav class="tabs" role="tablist">
+      <button data-tab="receive" class="on">Receive</button>
+      <button data-tab="spectrum">Spectrum</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+
+    <!-- Receive -->
+    <section class="pane" id="pane-receive">
+      <div class="group">
+        <h3>Adapter</h3>
+        <p id="link-text" class="note">Plug in an RTL8812BU adapter (USB 3), then Connect.</p>
+        <div id="link-progress" class="progress" hidden><div></div></div>
+        <div class="row">
+          <button id="connect" class="primary">Connect</button>
+          <button id="disconnect" hidden>Disconnect</button>
+          <span id="link-detail" class="dim small"></span>
+        </div>
+      </div>
+      <div class="group">
+        <h3>Channel</h3>
+        <div class="seg" id="bands"></div>
+        <p class="dim small" id="band-name"></p>
+        <div class="grid" id="grid"></div>
+        <p class="dim small">HDZero needs 40 MS/s, more than WebUSB carries: use the Mac or Android app for it.</p>
+      </div>
+      <div class="group">
+        <h3>Scan</h3>
+        <div class="row"><button id="scan">Scan all bands</button><div id="scan-progress" class="progress inline" hidden><div></div></div></div>
+        <div id="pilots" class="list"></div>
+        <p class="dim small" id="pilots-note">A scan sweeps R, F, A, B, E and Lowband for analog video and watches the strongest.</p>
+      </div>
+      <div class="group" id="signal-group" hidden>
+        <h3>Signal</h3>
+        <dl id="signal"></dl>
+      </div>
+    </section>
+
+    <!-- Spectrum -->
+    <section class="pane" id="pane-spectrum" hidden>
+      <div class="group">
+        <h3>Channels</h3>
+        <div class="seg" id="sp-bands"></div>
+        <p class="dim small" id="sp-band-name"></p>
+        <div class="grid" id="sp-grid"></div>
+      </div>
+      <p class="note">One sweep over Lowband and the 5.8 GHz bands (5340–5955 MHz, a few seconds a pass). Click a channel,
+        here or on the graph, to watch it.</p>
+      <div class="group">
+        <h3>On the air</h3>
+        <div id="sp-carriers" class="list"></div>
+      </div>
+      <div class="group">
+        <h3>Recognised</h3>
+        <div id="sp-signals" class="list"></div>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="pane" id="pane-settings" hidden>
+      <div class="group">
+        <h3>Clips (instant replay)</h3>
+        <label class="check"><input type="checkbox" id="clip-on"> Keep the last moments ready for a clip</label>
+        <div class="row">
+          <span>Clip length</span>
+          <input type="range" id="clip-range" min="5" max="300" step="5">
+          <input type="number" id="clip-secs" min="1" max="300" step="1"><span>s</span>
+        </div>
+        <p class="dim small">Press <kbd>Space</kbd> to save the last moments as an MP4.</p>
+      </div>
+      <div class="group">
+        <h3>DVR</h3>
+        <label class="check"><input type="checkbox" id="auto-rec"> Record automatically</label>
+        <p class="dim small">Starts recording when a picture comes in and stops 3 s after it is gone. Off by default.</p>
+        <div class="row">
+          <span>Quality</span>
+          <div class="seg" id="quality"><button data-v="standard">Standard</button><button data-v="high">High</button></div>
+        </div>
+        <div class="row">
+          <span id="folder-text" class="small">Files go to your downloads.</span>
+        </div>
+        <div class="row">
+          <button id="folder-choose">Choose folder…</button>
+          <button id="folder-allow" hidden>Allow the folder again</button>
+          <button id="rec-now">Record now</button>
+        </div>
+        <p class="dim small">H.264 MP4 with the sound, at the picture's shape (analog 4:3). <kbd>R</kbd> starts and stops
+          recording. For long recordings choose a folder: without one, a recording is kept in memory until it stops.</p>
+      </div>
+      <div class="group">
+        <h3>Sound (analog VTX with a microphone)</h3>
+        <label class="check"><input type="checkbox" id="snd-on"> Decode the sound</label>
+        <label class="check"><input type="checkbox" id="snd-play"> Play it</label>
+        <div class="row"><span>🔈</span><input type="range" id="snd-vol" min="0" max="1" step="0.01"><span>🔊</span></div>
+        <div class="row">
+          <span>Subcarrier</span>
+          <select id="snd-sc"><option value="0">Auto</option><option value="5.5">5.5 MHz</option>
+            <option value="6">6.0 MHz</option><option value="6.5">6.5 MHz</option><option value="6.8">6.8 MHz</option></select>
+        </div>
+        <label class="check"><input type="checkbox" id="snd-rec"> Record the sound in the DVR and clips</label>
+        <p class="dim small" id="snd-note"></p>
+      </div>
+      <div class="group">
+        <h3>View</h3>
+        <div class="row">
+          <span>Aspect</span>
+          <div class="seg" id="aspect"><button data-v="4:3">4:3</button><button data-v="16:9">16:9</button><button data-v="stretch">Stretch</button></div>
+        </div>
+        <label class="check"><input type="checkbox" id="info-on"> Show the info bar over the picture</label>
+      </div>
+      <div class="group">
+        <h3>Picture</h3>
+        <label class="check"><input type="checkbox" id="comb"> Comb filter (sharper, no colour fringes)</label>
+        <label class="check"><input type="checkbox" id="smooth"> Smooth lines (no stair steps or shimmer)</label>
+      </div>
+      <div class="group">
+        <h3>Signal</h3>
+        <div class="row">
+          <span>Antennas</span>
+          <select id="diversity"><option value="0">A only</option><option value="1">Combine A + B</option><option value="2">Best of A, B</option></select>
+        </div>
+        <label class="check"><input type="checkbox" id="gain-auto"> Automatic gain</label>
+        <div class="row" id="gain-row"><input type="range" id="gain" min="0" max="45" step="1"><span id="gain-text"></span></div>
+      </div>
+      <div class="group">
+        <h3>Setting up the adapter</h3>
+        <p class="small"><b>macOS:</b> nothing to set up. <b>Windows:</b> swap the adapter's driver for WinUSB once with
+          <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener">Zadig</a> (Options → List All Devices → the
+          adapter → WinUSB → Replace Driver). <b>Linux:</b> keep the kernel driver off it
+          (<code>sudo modprobe -r rtw88_8822bu</code>) and allow your user (a udev rule for its USB ID).</p>
+        <p class="small dim">Chrome or Edge on a computer. Built on <a href="https://github.com/Auburn/fpvDROID" target="_blank" rel="noopener">fpvDROID</a>,
+          wifi-sdr, devourer and libusb (GPL-2.0). <a href="https://github.com/" id="source-link" target="_blank" rel="noopener">Source</a>
+          · build <span id="build"></span></p>
+      </div>
+    </section>
+  </aside>
+
+  <main id="stage">
+    <canvas id="video" width="720" height="484"></canvas>
+    <canvas id="spectrum" hidden></canvas>
+    <div id="idle"><div class="bars"></div><div class="box"><div id="idle-ch">NO SIGNAL</div><div id="idle-note">Connect the adapter</div></div></div>
+    <div id="infobar"></div>
+    <div id="toast" hidden></div>
+    <div id="tools">
+      <button id="t-side" title="Hide the side panel">☰</button>
+      <button id="t-rec" title="Record (R)">● Record</button>
+      <button id="t-clip" title="Save a clip (Space)">⧉ Clip</button>
+      <button id="t-scan" title="Scan">Scan</button>
+      <button id="t-fs" title="Full screen (F)">⛶</button>
+    </div>
+    <div id="debug" hidden></div>
+  </main>
+</div>
+<div id="nousb" hidden>
+  <div class="panel">
+    <h1>FPV Receiver</h1>
+    <p>This page needs <b>Chrome</b> or <b>Edge</b> on a computer: this browser cannot reach USB devices (WebUSB).</p>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

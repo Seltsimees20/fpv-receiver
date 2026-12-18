@@ -1,0 +1,124 @@
+diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
+index 459e5e2..a5a974e 100644
+--- a/native/radio/radio.cpp
++++ b/native/radio/radio.cpp
+@@ -87,7 +87,7 @@ bool Radio::dead() const {
+   return _dead;
+ }
+ 
+-void Radio::open(int fd) {
++void Radio::open(int fd, int bus, const std::string &port) {
+   close();
+   auto log = std::make_shared<Logger>();
+   auto rx = std::make_unique<wsdr::Receiver>(log);
+@@ -99,7 +99,7 @@ void Radio::open(int fd) {
+   s.gain_db = GainControl::kScan;
+   s.depth = posted_transfers(false);  // (no watch's stream yet)
+   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
+-  rx->open(wsdr::kPid8812bu, s, -1, {}, fd);
++  rx->open(wsdr::kPid8812bu, s, fd >= 0 ? -1 : bus, fd >= 0 ? std::string() : port, fd);
+   const auto caps = rx->caps();
+   KP_LOGI("radio: %s, USB %s, fastest continuous rate %.1f MS/s", caps.chip.c_str(), caps.superspeed ? "3" : "2",
+           wsdr::Receiver::rate_of(caps.min_rate_sel) / 1e6);
+diff --git a/native/radio/radio.h b/native/radio/radio.h
+index 3a43780..5c48698 100644
+--- a/native/radio/radio.h
++++ b/native/radio/radio.h
+@@ -14,6 +14,7 @@
+ #include <condition_variable>
+ #include <cstdint>
+ #include <deque>
++#include <functional>
+ #include <memory>
+ #include <mutex>
+ #include <string>
+@@ -62,7 +63,10 @@ public:
+ 
+   // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first 8812BU on the bus (desktop).
+   // Blocking (~5 s chip bring-up). Throws std::exception with a user-presentable message.
+-  void open(int fd);
++  void open(int fd) { open(fd, -1, {}); }
++  // (macOS port) fd < 0: the 8812BU on this USB bus (-1: any) and port path ("1", "1.2"; empty: any), so that a
++  // second adapter can be left for another use (the test-image transmitter).
++  void open(int fd, int bus, const std::string &port);
+   void close();
+   bool is_open() const;
+   bool superspeed() const;
+@@ -157,6 +161,12 @@ public:
+   // "whole", "cut" or "failed"}.
+   std::string recording_json();
+ 
++  // (macOS port) The analog discriminator's output as it is made, on the DSP thread: n samples of the carrier's
++  // frequency in MHz at fs Hz (20 MS/s), for what rides on it besides the picture (a VTX's audio subcarrier). Set it
++  // before open(); it must not wait.
++  using DemodTap = std::function<void(const float *mhz, size_t n, double fs, bool gap)>;
++  void set_demod_tap(DemodTap tap) { _demod_tap = std::move(tap); }
++
+   // For the UI (polled); its "pilots" are the scan under way's, or the last one's, each with its "kind" ("analog",
+   // "hdzero"). A watch has its "kind" too, and says of itself in the same keys whichever it is: "decode_load",
+   // "snr_db", "video", "antennas". An HDZero watch fills those its own way and adds its detail under "hdz" and
+@@ -180,6 +190,7 @@ public:
+   std::string spectrum_json(double lo_hz, double hi_hz);
+ 
+ private:
++  DemodTap _demod_tap;  // (macOS port) set_demod_tap
+   enum class Mode { Idle, Scan, Watch, Test, Sweep };
+   struct Bank {
+     std::vector<uint8_t> data;
+diff --git a/native/radio/radio_watch.cpp b/native/radio/radio_watch.cpp
+index e218397..338a05b 100644
+--- a/native/radio/radio_watch.cpp
++++ b/native/radio/radio_watch.cpp
+@@ -233,6 +233,7 @@ void Radio::demod_for_decoder(bool gap, double t_sampled) {
+   blk.t_sampled = t_sampled;
+   _fe->set_picture(_picture.load(std::memory_order_relaxed));  // whatever set_picture() last said, block by block
+   _fe->demod(_iq.data(), _iq.size(), blk.d);
++  if (_demod_tap) _demod_tap(blk.d.data(), blk.d.size(), _fe->fs_demod(), gap);  // (macOS port: the audio)
+   _decq.push(std::move(blk));
+ }
+ 
+diff --git a/native/radio/thread_placement.cpp b/native/radio/thread_placement.cpp
+index 6be37ca..379c198 100644
+--- a/native/radio/thread_placement.cpp
++++ b/native/radio/thread_placement.cpp
+@@ -9,6 +9,9 @@
+ #include <vector>
+ 
+ #include <pthread.h>
++#if defined(__APPLE__)
++#include <pthread/qos.h>
++#endif
+ #include <sched.h>
+ #include <sys/resource.h>
+ #include <unistd.h>
+@@ -18,8 +21,15 @@
+ namespace kp {
+ 
+ void boost_thread(const char *what) {
++#if defined(__APPLE__)
++  // macOS: no per-thread nice; the QoS class is the scheduler's word for it (cores and clock both follow it)
++  const int tid = static_cast<int>(pthread_mach_thread_np(pthread_self()));
++  const int rc = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++  pthread_setname_np(what);
++#else
+   const int tid = static_cast<int>(gettid());
+   const int rc = setpriority(PRIO_PROCESS, tid, -10);
++#endif
+ #if defined(__linux__)
+   char name[16];  // the kernel keeps 15 characters
+   std::snprintf(name, sizeof name, "%s", what);
+@@ -199,8 +209,14 @@ bool CoreKeeper::look() {
+ }
+ 
+ CoreKeeper calm_thread(const char *what) {
++#if defined(__APPLE__)
++  const int tid = static_cast<int>(pthread_mach_thread_np(pthread_self()));
++  const int rc = pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
++  pthread_setname_np(what);
++#else
+   const int tid = static_cast<int>(gettid());
+   const int rc = setpriority(PRIO_PROCESS, tid, 10);
++#endif
+ #if defined(__linux__)
+   char name[16];  // the kernel keeps 15 characters
+   std::snprintf(name, sizeof name, "%s", what);
