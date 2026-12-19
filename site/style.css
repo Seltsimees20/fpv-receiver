@@ -88,6 +88,7 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 .chip.orange { background: rgba(255, 159, 10, .6); }
 .chip.red { background: rgba(255, 69, 58, .75); }
 .chip.spacer { flex: 1; background: none; padding: 0; }
+.chip .bars { vertical-align: -1px; margin-right: 3px; }
 #toast { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(0, 0, 0, .8); padding: 8px 16px;
   border-radius: 999px; font-weight: 600; font-size: 15px; }
 #tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; opacity: .85; }

@@ -216,8 +216,10 @@ function renderInfo() {
     if (v.fps) chips.push(`<span class="chip">${Math.round(v.fps)} fps</span>`);
     if (last.snr_db != null) {
       const c = last.snr_db > 20 ? 'green' : last.snr_db > 10 ? 'orange' : 'red';
-      chips.push(`<span class="chip ${c}">SNR ${Math.round(last.snr_db)} dB</span>`);
+      chips.push(`<span class="chip ${c}">${signalBars(last.snr_db)} SNR ${Math.round(last.snr_db)} dB</span>`);
     }
+    const ant = antennaText(last.antennas);
+    if (ant) chips.push(`<span class="chip">${ant}</span>`);
     if (audioStatus?.active) chips.push(`<span class="chip">🔊 ${audioStatus.subcarrier_mhz.toFixed(1)} MHz</span>`);
   } else if (link === 'open') {
     chips.push(`<span class="chip orange">${last?.mode === 'scan' ? 'scanning' : 'no picture'}</span>`);
@@ -231,6 +233,31 @@ function renderInfo() {
   bar.innerHTML = chips.join('');
 }
 setInterval(() => dvr.recording && renderInfo(), 1000);
+
+// The signal as bars (like a phone's): 1 under 10 dB (a picture full of noise), 2 to 15 dB, 3 to 20 dB, 4 from 20 dB.
+function signalBars(snr) {
+  const n = snr >= 20 ? 4 : snr >= 15 ? 3 : snr >= 10 ? 2 : 1;
+  let r = '';
+  for (let i = 0; i < 4; i++) {
+    const h = 3 + i * 3;
+    r += `<rect x="${i * 4}" y="${12 - h}" width="3" height="${h}" rx="0.5" fill="currentColor" opacity="${i < n ? 1 : 0.3}"/>`;
+  }
+  return `<svg class="bars" viewBox="0 0 15 12" width="15" height="12">${r}</svg>`;
+}
+
+// Each antenna's signal (its own signal-to-noise) and how much of the picture it gives: with Combine its part of the
+// combined signal, with Best the time on it (and the one in use now); with A only, A. (Analog: the radio's
+// "antennas".)
+function antennaText(a) {
+  if (!a) return '';
+  const db = (v) => (v == null || v <= -90 ? '–' : `${Math.round(v)} dB`);
+  const b = Math.min(1, Math.max(0, a.b_share ?? 0));
+  const pa = Math.round(100 * (1 - b)), pb = 100 - pa;
+  if (a.diversity === 'combine') return `A ${db(a.snr_a)} ${pa}%&nbsp;&nbsp; B ${db(a.snr_b)} ${pb}%`;
+  if (a.diversity === 'best')
+    return `A ${db(a.snr_a)} ${pa}%&nbsp;&nbsp; B ${db(a.snr_b)} ${pb}%&nbsp;&nbsp; on ${a.active === 1 ? 'B' : 'A'}`;
+  return `A ${db(a.snr_a)}`;
+}
 
 // ---- toast ----
 let toastTimer;
